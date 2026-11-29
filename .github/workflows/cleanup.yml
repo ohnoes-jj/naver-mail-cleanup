@@ -45,7 +45,8 @@ jobs:
               echo "dry_run=true" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+            # 예약 실행은 미리 보기만 합니다. 실제 삭제는 선호 님 확인 후 수동 실행으로만.
+            echo "dry_run=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 네이버 메일 정리

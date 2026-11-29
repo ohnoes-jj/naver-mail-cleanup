@@ -511,6 +511,20 @@ def run(config_path: Path, dry_run: bool) -> int:
             decoded = decode_modified_utf7(raw_name)
             folders.append((raw_name, decoded, flags))
 
+        trash_raw = None
+        for raw_name, decoded, flags in folders:
+            if "trash" in {f.casefold() for f in flags}:
+                trash_raw = raw_name
+                break
+        if trash_raw is None:
+            for raw_name, decoded, flags in folders:
+                if decoded.strip().casefold() in {"deleted messages", "휴지통", "trash"}:
+                    trash_raw = raw_name
+                    break
+        if trash_raw is None and not dry_run:
+            log("휴지통 메일함을 찾지 못해, 영구 삭제를 막기 위해 실제 삭제를 중단합니다.")
+            return 1
+
         log(f"메일함 {len(folders)}개:")
         selected: list[tuple[str, str]] = []
         for raw_name, decoded, flags in folders:
@@ -589,6 +603,11 @@ def run(config_path: Path, dry_run: bool) -> int:
                 for i in range(0, len(to_delete), BATCH_SIZE):
                     chunk = to_delete[i : i + BATCH_SIZE]
                     seq = b",".join(chunk)
+                    typ, _ = imap.uid("copy", seq, quote_mailbox(trash_raw))
+                    if typ != "OK":
+                        log(f"[{decoded}] 휴지통으로 복사하지 못해 삭제를 중단합니다.")
+                        imap.close()
+                        return 1
                     typ, _ = imap.uid("store", seq, "+FLAGS.SILENT", r"(\Deleted)")
                     if typ != "OK":
                         log(f"[{decoded}] 삭제 표시에 실패했습니다.")
@@ -596,10 +615,10 @@ def run(config_path: Path, dry_run: bool) -> int:
                         return 1
                     typ, _ = imap.uid("expunge", seq)
                     if typ != "OK":
-                        log(f"[{decoded}] 영구 삭제(UID EXPUNGE)에 실패했습니다. 표시만 된 메일이 있을 수 있습니다.")
+                        log(f"[{decoded}] 원래 메일함에서 지우기(UID EXPUNGE)에 실패했습니다. 표시만 된 메일이 있을 수 있습니다.")
                         imap.close()
                         return 1
-                log(f"[{decoded}] {len(to_delete)}통을 영구 삭제했습니다.")
+                log(f"[{decoded}] {len(to_delete)}통을 휴지통으로 옮겼습니다.")
             elif to_delete:
                 log(f"[{decoded}] 삭제 예정 {len(to_delete)}통 (미리 보기)")
             else:
