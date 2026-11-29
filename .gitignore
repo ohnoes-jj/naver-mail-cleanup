@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+*.pyc
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+secrets/
+*.pem
+.DS_Store

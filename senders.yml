@@ -1,0 +1,111 @@
+# 이 목록에 있는 이름이나 주소가 보낸 메일을 지웁니다.
+# 대소문자는 구분하지 않고, 이름 또는 메일 주소에 일부가 들어 있으면 해당합니다.
+# 짧은 영문(NOL, BAND, OKX 등)은 단어 단위로만 맞춰, only 같은 다른 단어는 건드리지 않습니다.
+#
+# 주의: 같은 발신자의 멤버십·약관 안내도 함께 지워질 수 있습니다.
+# 남기고 싶은 제목이 있으면 아래 subject_keep 에 적어 주세요.
+
+delete_senders:
+  - Myprotein
+  - Calvin Klein
+  - Agoda
+  - 와디즈
+  - wadiz
+  - 뉴퍼마켓
+  - Facebook
+  - じゃらん
+  - 교보문고
+  - 잡코리아
+  - YBM Family
+  - YBM인강
+  - YBM
+  - 한국TOEIC위원회
+  - 예스24
+  - BAND
+  - Bitget
+  - 디지털데일리
+  - Trip.com
+  - 컬처랜드
+  - G마켓
+  - 교보eBook
+  - 해커스
+  - Hilton
+  - 캐슈넛
+  - 롯데ON
+  - 비즈폼
+  - 제주항공
+  - NOL
+  - 하나투어
+  - 닥터조
+  - 다이소
+  - TradingView
+  - 요기요
+  - OKX
+
+# 지우기 전에 반드시 검사합니다. 보낸사람 또는 제목에 아래 내용이 있으면 절대 지우지 않습니다.
+never_delete:
+  - 바이낸스
+  - Binance
+  - 현대트랜시스
+  - 은행
+  - 카드
+  - 증권
+  - 보험
+  - 학교
+  - ac.kr
+  # 주요 은행·카드·증권·보험 주소 일부
+  - kbstar.com
+  - kebhana.com
+  - hanabank.com
+  - shinhan.com
+  - wooribank.com
+  - ibk.co.kr
+  - kdb.co.kr
+  - kakaobank.com
+  - tossbank.com
+  - kbanknow.com
+  - kbcard.com
+  - hyundaicard.com
+  - samsungcard.com
+  - lottecard.co.kr
+  - shinhansec.com
+  - kiwoom.com
+  - miraeasset.com
+
+# 보낸사람은 삭제 목록에 있어도, 제목에 아래 문구가 있으면 남깁니다.
+# 형식: 보낸사람패턴|제목문구
+subject_keep:
+  - BAND|현대트랜시스
+
+# 이 메일함은 검색하지 않습니다. 휴지통 전체를 비우지 않습니다.
+skip_folders:
+  - 휴지통
+  - Trash
+  - Deleted
+  - Deleted Messages
+  - 보낸메일함
+  - Sent
+  - Sent Messages
+  - Sent Items
+  - 임시보관함
+  - Drafts
+  - 예약메일함
+  - 예약발송
+  - 전체메일함
+  - All Mail
+
+# @naver.com / @navercorp.com 계정에서 온 보안·계정 안내는 지우지 않습니다.
+naver_security_keywords:
+  - 보안
+  - 로그인
+  - 비밀번호
+  - 계정
+  - 인증
+  - 휴면
+  - 개인정보
+  - 2단계
+  - 애플리케이션 비밀번호
+  - 고객센터
+  - 새로운 환경
+  - 접속 알림
+  - 기기 등록
