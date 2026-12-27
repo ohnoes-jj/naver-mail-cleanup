@@ -10,6 +10,10 @@ on:
         description: "미리 보기만 (실제 삭제 안 함)"
         type: boolean
         default: true
+      permanent_delete:
+        description: "영구 삭제 (끄면 휴지통으로 이동). dry_run=true 이면 무시됩니다."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +41,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_DRY_RUN: ${{ inputs.dry_run }}
+          DISPATCH_PERMANENT_DELETE: ${{ inputs.permanent_delete }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             if [ "$DISPATCH_DRY_RUN" = "false" ]; then
@@ -44,9 +49,15 @@ jobs:
             else
               echo "dry_run=true" >> "$GITHUB_OUTPUT"
             fi
+            if [ "$DISPATCH_PERMANENT_DELETE" = "true" ]; then
+              echo "permanent_delete=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "permanent_delete=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             # 예약 실행은 미리 보기만 합니다. 실제 삭제는 선호 님 확인 후 수동 실행으로만.
             echo "dry_run=true" >> "$GITHUB_OUTPUT"
+            echo "permanent_delete=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 네이버 메일 정리
@@ -54,4 +65,5 @@ jobs:
           NAVER_ID: ${{ secrets.NAVER_ID }}
           NAVER_APP_PASSWORD: ${{ secrets.NAVER_APP_PASSWORD }}
           DRY_RUN: ${{ steps.mode.outputs.dry_run }}
+          PERMANENT_DELETE: ${{ steps.mode.outputs.permanent_delete }}
         run: python cleanup.py --config senders.yml

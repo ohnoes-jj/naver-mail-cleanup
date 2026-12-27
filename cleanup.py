@@ -266,7 +266,7 @@ def load_config(path: Path) -> dict[str, Any]:
     }
 
 
-def parse_bool(value: str | None, default: bool = True) -> bool:
+def parse_bool(value: str | None, default: bool = True, name: str = "DRY_RUN") -> bool:
     if value is None or value == "":
         return default
     v = value.strip().casefold()
@@ -274,7 +274,28 @@ def parse_bool(value: str | None, default: bool = True) -> bool:
         return True
     if v in ("0", "false", "f", "no", "n", "off"):
         return False
-    raise ConfigError("DRY_RUN 값은 true 또는 false 여야 합니다.")
+    raise ConfigError(f"{name} 값은 true 또는 false 여야 합니다.")
+
+
+def resolve_run_flags(
+    cli_dry_run: bool = False,
+    cli_permanent_delete: bool = False,
+) -> tuple[bool, bool]:
+    """CLI flags override env. Manual defaults stay dry_run=true, permanent_delete=false."""
+    if cli_dry_run:
+        dry_run = True
+    else:
+        dry_run = parse_bool(os.environ.get("DRY_RUN"), default=True, name="DRY_RUN")
+
+    if cli_permanent_delete:
+        permanent_delete = True
+    else:
+        permanent_delete = parse_bool(
+            os.environ.get("PERMANENT_DELETE"),
+            default=False,
+            name="PERMANENT_DELETE",
+        )
+    return dry_run, permanent_delete
 
 
 def decode_mime_header(value: str | bytes | None) -> str:
@@ -395,6 +416,70 @@ def folder_should_skip(decoded_name: str, raw_name: str, flags: list[str], skip_
     return False
 
 
+STATUS_MESSAGES_RE = re.compile(rb"MESSAGES\s+(\d+)", re.IGNORECASE)
+
+
+def parse_status_messages(data: list[Any] | None) -> int | None:
+    """Parse MESSAGES from an IMAP STATUS response. Read-only helper."""
+    if not data:
+        return None
+    for item in data:
+        blob: bytes | None = None
+        if isinstance(item, (bytes, bytearray)):
+            blob = bytes(item)
+        elif isinstance(item, str):
+            blob = item.encode("utf-8", "replace")
+        elif isinstance(item, tuple) and item:
+            first = item[0]
+            if isinstance(first, (bytes, bytearray)):
+                blob = bytes(first)
+            elif isinstance(first, str):
+                blob = first.encode("utf-8", "replace")
+        if not blob:
+            continue
+        m = STATUS_MESSAGES_RE.search(blob)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def read_mailbox_message_count(imap: Any, raw_name: str) -> int | None:
+    """Read-only STATUS (MESSAGES). Does not SELECT or modify the mailbox."""
+    try:
+        typ, data = imap.status(quote_mailbox(raw_name), "(MESSAGES)")
+    except Exception:
+        return None
+    if typ != "OK":
+        return None
+    return parse_status_messages(data)
+
+
+def apply_uid_delete(
+    imap: Any,
+    seq: bytes,
+    trash_raw: str | None,
+    permanent_delete: bool,
+) -> str | None:
+    """Delete matched UIDs. Returns an error message, or None on success.
+
+    permanent_delete=False: UID COPY to Trash, then STORE \\Deleted and UID EXPUNGE.
+    permanent_delete=True: skip COPY; STORE \\Deleted and UID EXPUNGE only.
+    """
+    if not permanent_delete:
+        if not trash_raw:
+            return "휴지통 메일함을 찾지 못해, 영구 삭제를 막기 위해 실제 삭제를 중단합니다."
+        typ, _ = imap.uid("copy", seq, quote_mailbox(trash_raw))
+        if typ != "OK":
+            return "휴지통으로 복사하지 못해 삭제를 중단합니다."
+    typ, _ = imap.uid("store", seq, "+FLAGS.SILENT", r"(\Deleted)")
+    if typ != "OK":
+        return "삭제 표시에 실패했습니다."
+    typ, _ = imap.uid("expunge", seq)
+    if typ != "OK":
+        return "원래 메일함에서 지우기(UID EXPUNGE)에 실패했습니다. 표시만 된 메일이 있을 수 있습니다."
+    return None
+
+
 def extract_uid(payload: bytes) -> str | None:
     m = re.search(rb"UID\s+(\d+)", payload, re.IGNORECASE)
     if not m:
@@ -447,7 +532,7 @@ def summarize(counts: dict[str, int]) -> None:
         log(f"  {key}: {counts[key]}통")
 
 
-def run(config_path: Path, dry_run: bool) -> int:
+def run(config_path: Path, dry_run: bool, permanent_delete: bool = False) -> int:
     cfg = load_config(config_path)
     user = os.environ.get("NAVER_ID", "").strip()
     password = os.environ.get("NAVER_APP_PASSWORD", "").strip()
@@ -461,8 +546,15 @@ def run(config_path: Path, dry_run: bool) -> int:
         if domain.casefold() in {"naver.com", "navercorp.com"} and local:
             user = local
 
-    mode = "미리 보기 (실제 삭제 안 함)" if dry_run else "실제 삭제"
+    if dry_run:
+        mode = "미리 보기 (실제 삭제 안 함)"
+    elif permanent_delete:
+        mode = "실제 삭제 (영구 삭제)"
+    else:
+        mode = "실제 삭제 (휴지통으로 이동)"
     log(f"모드: {mode}")
+    if dry_run and permanent_delete:
+        log("permanent_delete=true 이지만 미리 보기이므로 메일은 지우지 않습니다.")
     log(f"삭제 대상 발신자 {len(cfg['delete_senders'])}개, 보호 규칙 {len(cfg['never_delete'])}개")
 
     socket.setdefaulttimeout(SOCKET_TIMEOUT)
@@ -521,9 +613,20 @@ def run(config_path: Path, dry_run: bool) -> int:
                 if decoded.strip().casefold() in {"deleted messages", "휴지통", "trash"}:
                     trash_raw = raw_name
                     break
-        if trash_raw is None and not dry_run:
+        if trash_raw is None and not dry_run and not permanent_delete:
             log("휴지통 메일함을 찾지 못해, 영구 삭제를 막기 위해 실제 삭제를 중단합니다.")
             return 1
+
+        trash_count_before: int | None = None
+        if not dry_run and permanent_delete:
+            if trash_raw is None:
+                log("휴지통 메일함을 찾지 못해, 영구 삭제 전후 휴지통 메일 수를 확인할 수 없습니다.")
+            else:
+                trash_count_before = read_mailbox_message_count(imap, trash_raw)
+                if trash_count_before is None:
+                    log("휴지통 메일 수(영구 삭제 전)를 읽지 못했습니다. 휴지통은 변경하지 않습니다.")
+                else:
+                    log(f"휴지통 메일 수(영구 삭제 전): {trash_count_before}통")
 
         log(f"메일함 {len(folders)}개:")
         selected: list[tuple[str, str]] = []
@@ -603,22 +706,15 @@ def run(config_path: Path, dry_run: bool) -> int:
                 for i in range(0, len(to_delete), BATCH_SIZE):
                     chunk = to_delete[i : i + BATCH_SIZE]
                     seq = b",".join(chunk)
-                    typ, _ = imap.uid("copy", seq, quote_mailbox(trash_raw))
-                    if typ != "OK":
-                        log(f"[{decoded}] 휴지통으로 복사하지 못해 삭제를 중단합니다.")
+                    err = apply_uid_delete(imap, seq, trash_raw, permanent_delete)
+                    if err:
+                        log(f"[{decoded}] {err}")
                         imap.close()
                         return 1
-                    typ, _ = imap.uid("store", seq, "+FLAGS.SILENT", r"(\Deleted)")
-                    if typ != "OK":
-                        log(f"[{decoded}] 삭제 표시에 실패했습니다.")
-                        imap.close()
-                        return 1
-                    typ, _ = imap.uid("expunge", seq)
-                    if typ != "OK":
-                        log(f"[{decoded}] 원래 메일함에서 지우기(UID EXPUNGE)에 실패했습니다. 표시만 된 메일이 있을 수 있습니다.")
-                        imap.close()
-                        return 1
-                log(f"[{decoded}] {len(to_delete)}통을 휴지통으로 옮겼습니다.")
+                if permanent_delete:
+                    log(f"[{decoded}] {len(to_delete)}통을 영구 삭제했습니다.")
+                else:
+                    log(f"[{decoded}] {len(to_delete)}통을 휴지통으로 옮겼습니다.")
             elif to_delete:
                 log(f"[{decoded}] 삭제 예정 {len(to_delete)}통 (미리 보기)")
             else:
@@ -628,6 +724,15 @@ def run(config_path: Path, dry_run: bool) -> int:
                 imap.close()
             except imaplib.IMAP4.error:
                 pass
+
+        if not dry_run and permanent_delete and trash_raw is not None:
+            trash_count_after = read_mailbox_message_count(imap, trash_raw)
+            if trash_count_after is None:
+                log("휴지통 메일 수(영구 삭제 후)를 읽지 못했습니다. 휴지통은 변경하지 않습니다.")
+            else:
+                log(f"휴지통 메일 수(영구 삭제 후): {trash_count_after}통")
+                if trash_count_before is not None:
+                    log(f"휴지통 메일 수 변화: {trash_count_before}통 -> {trash_count_after}통")
 
         log("")
         log("===== 결과 요약 =====")
@@ -645,6 +750,11 @@ def run(config_path: Path, dry_run: bool) -> int:
             summarize(per_keep)
         if dry_run:
             log("미리 보기만 했습니다. 실제로 지우려면 dry_run=false 로 실행하세요.")
+            log("실제 삭제 기본값은 휴지통으로 이동입니다. 영구 삭제는 permanent_delete=true 일 때만 합니다.")
+        elif permanent_delete:
+            log("해당 메일만 영구 삭제했습니다. 휴지통 메일함은 검색하거나 비우지 않았습니다.")
+        else:
+            log("해당 메일만 휴지통으로 옮겼습니다. 휴지통을 통째로 비우지 않았습니다.")
         return 0
     finally:
         try:
@@ -665,17 +775,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="미리 보기만 (환경 변수 DRY_RUN보다 우선)",
     )
+    parser.add_argument(
+        "--permanent-delete",
+        action="store_true",
+        help="영구 삭제 (기본값 false, 환경 변수 PERMANENT_DELETE보다 우선)",
+    )
     args = parser.parse_args(argv)
 
-    # 수동 실행 기본값은 미리 보기. 스케줄에서는 DRY_RUN=false 를 넣습니다.
-    dry_run = True
-    if args.dry_run:
-        dry_run = True
-    else:
-        dry_run = parse_bool(os.environ.get("DRY_RUN"), default=True)
-
+    # 수동 실행 기본값은 미리 보기 + 영구 삭제 끔.
+    # 예약 실행은 워크플로에서 DRY_RUN=true, PERMANENT_DELETE=false 로 고정합니다.
     try:
-        return run(Path(args.config), dry_run=dry_run)
+        dry_run, permanent_delete = resolve_run_flags(
+            cli_dry_run=args.dry_run,
+            cli_permanent_delete=args.permanent_delete,
+        )
+        return run(
+            Path(args.config),
+            dry_run=dry_run,
+            permanent_delete=permanent_delete,
+        )
     except ConfigError as exc:
         log(str(exc))
         return 2
